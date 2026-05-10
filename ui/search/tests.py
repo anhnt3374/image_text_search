@@ -1,6 +1,8 @@
 """Search-app unit tests."""
 from __future__ import annotations
 
+import numpy as np
+
 from django.test import TestCase
 
 from search.kneedle import cut
@@ -123,3 +125,75 @@ class SearchApiTests(TestCase):
         mock_embed.side_effect = EmbedError("boom")
         resp = Client().get("/api/search/", {"q": "test"})
         self.assertEqual(resp.status_code, 503)
+
+
+from search.rerank import cluster_rerank
+
+
+def _unit_vec(direction: list[float]) -> list[float]:
+    arr = np.array(direction, dtype=np.float32)
+    return (arr / np.linalg.norm(arr)).tolist()
+
+
+class RerankClusterTests(TestCase):
+    def _items(self, n):
+        return [{"id": i, "score": None} for i in range(n)]
+
+    def test_empty_input_safe(self):
+        items, scores = cluster_rerank([], np.zeros((0, 4), dtype=np.float32), [], threshold=0.85)
+        self.assertEqual(items, [])
+        self.assertEqual(scores, [])
+
+    def test_single_cluster_no_drop(self):
+        # 6 near-identical vectors (cosine ~1.0) — one cluster, kept entirely.
+        vecs = np.array([_unit_vec([1.0, 0.01 * i, 0.0, 0.0]) for i in range(6)], dtype=np.float32)
+        scores = [0.9 - 0.01 * i for i in range(6)]
+        items = self._items(6)
+        out_items, out_scores = cluster_rerank(items, vecs, scores, threshold=0.85)
+        self.assertEqual(len(out_items), 6)
+        # Order is by score desc within the single cluster.
+        self.assertEqual([it["id"] for it in out_items], [0, 1, 2, 3, 4, 5])
+
+    def test_two_well_separated_clusters_preserved(self):
+        # 4 vectors near +x, 4 vectors near +y. With 2 clusters and default
+        # min_for_knee, kneedle keeps both — but the order should be by cluster
+        # mean score, with within-cluster items ordered by score desc.
+        vecs_a = [_unit_vec([1.0, 0.01 * i, 0.0]) for i in range(4)]   # cluster A
+        vecs_b = [_unit_vec([0.0, 1.0, 0.01 * i]) for i in range(4)]   # cluster B
+        vecs = np.array(vecs_a + vecs_b, dtype=np.float32)
+        # Cluster A mean = 0.85, Cluster B mean = 0.55 → A first.
+        scores = [0.9, 0.85, 0.84, 0.81] + [0.6, 0.55, 0.55, 0.50]
+        items = self._items(8)
+        out_items, _ = cluster_rerank(items, vecs, scores, threshold=0.85)
+        self.assertEqual(len(out_items), 8)
+        # First 4 should be cluster A (ids 0..3), next 4 cluster B (ids 4..7).
+        first_four = {it["id"] for it in out_items[:4]}
+        last_four  = {it["id"] for it in out_items[4:]}
+        self.assertEqual(first_four, {0, 1, 2, 3})
+        self.assertEqual(last_four, {4, 5, 6, 7})
+
+    def test_low_mean_clusters_dropped_with_kneedle(self):
+        # Five well-separated clusters of 4 items each, scores chosen so cluster
+        # means form a clear elbow: [0.92, 0.88, 0.20, 0.18, 0.15].
+        directions = [
+            [1, 0, 0, 0, 0],
+            [0, 1, 0, 0, 0],
+            [0, 0, 1, 0, 0],
+            [0, 0, 0, 1, 0],
+            [0, 0, 0, 0, 1],
+        ]
+        vecs = []
+        scores = []
+        cluster_means_target = [0.92, 0.88, 0.20, 0.18, 0.15]
+        for d, m in zip(directions, cluster_means_target):
+            for j in range(4):
+                vecs.append(_unit_vec([x + 0.001 * j for x in d]))
+                scores.append(m)
+        vecs = np.array(vecs, dtype=np.float32)
+        items = self._items(20)
+        out_items, _ = cluster_rerank(items, vecs, scores, threshold=0.85)
+        # The two top clusters (8 items) should survive; the rest dropped.
+        kept_ids = {it["id"] for it in out_items}
+        # Cluster 0 = ids 0..3, cluster 1 = ids 4..7.
+        self.assertTrue({0, 1, 2, 3, 4, 5, 6, 7}.issubset(kept_ids))
+        self.assertLess(len(out_items), 20)
