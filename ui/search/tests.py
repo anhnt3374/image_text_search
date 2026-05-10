@@ -358,3 +358,32 @@ class SearchApiRerankTests(TestCase):
         body = resp.json()
         self.assertEqual(body["rerank"], "mmr")
         self.assertEqual(len(body["items"]), 20)
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_rerank_falls_back_when_embedding_missing(self, mock_mc, _embed):
+        # Hits without an embedding field → cluster path should warn + fall back.
+        def _fake_hits_no_vec(scores):
+            hits = []
+            for i, s in enumerate(scores):
+                h = MagicMock()
+                h.distance = s
+                entity_dict = {
+                    "clipart_id": i,
+                    "clipart_name": f"name {i}",
+                    "url": f"https://x/{i}.png",
+                    "category": "weiß",
+                    "embedding": None,
+                }
+                h.entity.get = lambda key, _d=entity_dict: _d[key]
+                hits.append(h)
+            return [hits]
+
+        scores = [0.9 - 0.01 * i for i in range(30)]
+        mock_mc.get_collection.return_value.search.return_value = _fake_hits_no_vec(scores)
+        resp = Client().get("/api/search/", {"q": "x", "rerank": "cluster"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        # Fallback to "none" semantics: rerank reported as "none", elbow_score set
+        # (kneedle ran on the 30-element list).
+        self.assertEqual(body["rerank"], "none")

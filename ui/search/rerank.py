@@ -93,26 +93,24 @@ def mmr_rerank(
     sim = V @ V.T
 
     scores_arr = np.asarray(scores, dtype=np.float32)
-    selected: list[int] = []
-    remaining = set(range(n))
+    # Track max cosine of each item to any already-selected item; -inf means
+    # nothing selected yet (so the first pick is by raw score via argmax).
+    max_sim_to_sel = np.full(n, -np.inf, dtype=np.float32)
+    selected_mask = np.zeros(n, dtype=bool)
 
     first = int(np.argmax(scores_arr))
-    selected.append(first)
-    remaining.discard(first)
+    selected: list[int] = [first]
+    selected_mask[first] = True
+    max_sim_to_sel = np.maximum(max_sim_to_sel, sim[:, first])
 
-    while remaining:
-        # max similarity to any selected item, per remaining index.
-        sel_idx = np.array(selected, dtype=np.int64)
-        max_sim_to_sel = sim[:, sel_idx].max(axis=1)  # (N,)
-        best_i = -1
-        best_val = -float("inf")
-        for i in remaining:
-            mmr = lam * float(scores_arr[i]) - (1.0 - lam) * float(max_sim_to_sel[i])
-            if mmr > best_val:
-                best_val = mmr
-                best_i = i
-        selected.append(best_i)
-        remaining.discard(best_i)
+    for _ in range(n - 1):
+        # mmr_i = lam * score_i - (1 - lam) * max_sim_to_sel_i, masked.
+        mmr = lam * scores_arr - (1.0 - lam) * max_sim_to_sel
+        mmr[selected_mask] = -np.inf
+        pick = int(np.argmax(mmr))
+        selected.append(pick)
+        selected_mask[pick] = True
+        max_sim_to_sel = np.maximum(max_sim_to_sel, sim[:, pick])
 
     out_items = [items[i] for i in selected]
     out_scores = [scores[i] for i in selected]

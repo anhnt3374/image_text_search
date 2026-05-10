@@ -123,11 +123,15 @@ def search_api(request):
         for h in hits
     ]
 
+    if rerank in ("cluster", "mmr"):
+        embeddings = [h.entity.get("embedding") for h in hits]
+        if any(not e for e in embeddings):
+            logger.warning("rerank_embedding_missing | rerank=%s falling back to none", rerank)
+            rerank = "none"
+        else:
+            vectors = np.array([list(e) for e in embeddings], dtype=np.float32)
+
     if rerank == "cluster":
-        vectors = np.array(
-            [list(h.entity.get("embedding") or []) for h in hits],
-            dtype=np.float32,
-        )
         items, _ = cluster_rerank(
             raw_items, vectors, raw_scores,
             threshold=settings.CLUSTER_COSINE_THRESHOLD,
@@ -135,10 +139,6 @@ def search_api(request):
         cut_at = len(items)
         elbow_score = None
     elif rerank == "mmr":
-        vectors = np.array(
-            [list(h.entity.get("embedding") or []) for h in hits],
-            dtype=np.float32,
-        )
         items, _ = mmr_rerank(raw_items, vectors, raw_scores, lam=mmr_lambda)
         cut_at = len(items)
         elbow_score = None
