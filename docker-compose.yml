@@ -57,10 +57,60 @@ services:
       retries: 3
     networks: [tib-net]
 
+  fg-clip-2:
+    build:
+      context: ./fg-clip-2
+      dockerfile: Dockerfile.gpu
+    container_name: tib-fg-clip-2
+    env_file:
+      - ./fg-clip-2/.env.example
+    environment:
+      DEVICE_PREF: cuda
+      TORCH_DTYPE: float16
+      PYTORCH_NVML_BASED_CUDA_CHECK: "1"
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs', timeout=5)"]
+      interval: 30s
+      start_period: 120s
+      timeout: 10s
+      retries: 5
+    networks: [tib-net]
+
+  ui:
+    build:
+      context: ./ui
+      dockerfile: Dockerfile
+    container_name: tib-ui
+    environment:
+      MILVUS_HOST: milvus
+      MILVUS_PORT: "19530"
+      MILVUS_COLLECTION: ${MILVUS_COLLECTION:-cliparts}
+      FGCLIP_URL: http://fg-clip-2:8000
+      DJANGO_DEBUG: "False"
+      DJANGO_ALLOWED_HOSTS: "*"
+    depends_on:
+      milvus:
+        condition: service_healthy
+      fg-clip-2:
+        condition: service_healthy
+    ports:
+      - "${UI_HOST_PORT:-8080}:8000"
+    networks: [tib-net]
+
 volumes:
   etcd_data: {}
   minio_data: {}
   milvus_data: {}
+  hf_cache: {}
 
 networks:
   tib-net:
