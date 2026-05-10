@@ -3,17 +3,17 @@ from __future__ import annotations
 
 from kneed import KneeLocator
 
-_MIN_FOR_KNEE = 20
+DEFAULT_MIN_FOR_KNEE = 20
 
 
-def cut(scores: list[float]) -> tuple[int, float | None]:
+def cut(scores: list[float], min_for_knee: int = DEFAULT_MIN_FOR_KNEE) -> tuple[int, float | None]:
     """Find the elbow on a descending score curve and return (cut_index, score_at_elbow).
 
     cut_index is exclusive end of slice, i.e. items[:cut_index] is the kept slice.
-    Returns (n, None) when the input is too short or the elbow is degenerate.
+    Returns (n, None) when len(scores) < min_for_knee or the elbow is degenerate.
     """
     n = len(scores)
-    if n < _MIN_FOR_KNEE:
+    if n < min_for_knee:
         return n, None
     kl = KneeLocator(
         x=range(n),

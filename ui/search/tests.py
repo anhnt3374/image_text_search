@@ -30,6 +30,18 @@ class KneedleCutTests(TestCase):
         self.assertGreaterEqual(cut_at, 1)
         self.assertLessEqual(cut_at, 50)
 
+    def test_min_for_knee_overrides_default(self):
+        # 6-element list with a clear elbow at index 2.
+        scores = [0.9, 0.85, 0.20, 0.18, 0.15, 0.10]
+        # Default min_for_knee=20 → too short, no cut.
+        cut_at_default, _ = cut(scores)
+        self.assertEqual(cut_at_default, 6)
+        # Lowered min_for_knee → kneedle runs and picks an elbow.
+        cut_at_low, elbow = cut(scores, min_for_knee=3)
+        self.assertGreaterEqual(cut_at_low, 1)
+        self.assertLess(cut_at_low, 6)
+        self.assertIsNotNone(elbow)
+
 
 from unittest.mock import patch, MagicMock
 
