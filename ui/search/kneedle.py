@@ -26,4 +26,4 @@ def cut(scores: list[float]) -> tuple[int, float | None]:
     knee = kl.knee
     if knee is None or knee <= 0:
         return n, None
-    return knee, scores[knee]
+    return int(knee), scores[int(knee)]
