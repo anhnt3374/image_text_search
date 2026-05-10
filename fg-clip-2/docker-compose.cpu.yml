@@ -1,0 +1,15 @@
+# docker-compose.cpu.yml
+services:
+  fgclip2-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.cpu
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DEVICE_PREF: auto
+      TORCH_DTYPE: float32
+      UVICORN_WORKERS: "1"
+

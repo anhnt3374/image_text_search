@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <title>Image Search UI</title>
+
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            height: 100vh;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+            background: #f5f5f5;
+        }
+
+        .app {
+            display: flex;
+            height: 100vh;
+            width: 100vw;
+        }
+
+        .app.vertical {
+          display: flex;
+          flex-direction: column;
+          height: 100vh;
+        }
+
+        .top-filters {
+            display: flex;
+            gap: 20px;
+
+            padding: 16px;
+
+            background: white;
+
+            border-bottom: 1px solid #ddd;
+
+            flex-shrink: 0;
+        }
+
+        .dropdown-container {
+            width: 320px;
+        }
+
+        .dropdown-label {
+            margin-bottom: 8px;
+
+            font-weight: bold;
+        }
+
+        .dropdown {
+            border: 1px solid #ccc;
+            border-radius: 12px;
+            background: white;
+            position: relative;
+            overflow: visible;
+        }
+
+        .dropdown-trigger {
+            width: 100%;
+            border: none;
+            background: white;
+            padding: 12px;
+            text-align: left;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-radius: 12px;
+        }
+
+        .dropdown-panel {
+            display: none;
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 0;
+            right: 0;
+            background: white;
+            border: 1px solid #ddd;
+            border-radius: 12px;
+            box-shadow: 0 8px 18px rgba(0,0,0,0.12);
+            z-index: 50;
+            overflow: hidden;
+        }
+
+        .dropdown.open .dropdown-panel {
+            display: block;
+        }
+
+        .dropdown-search {
+            width: 100%;
+
+            border: none;
+
+            border-bottom: 1px solid #eee;
+
+            padding: 12px;
+
+            outline: none;
+        }
+
+        .dropdown-options {
+            max-height: 220px;
+
+            overflow-y: auto;
+        }
+
+        .dropdown-item {
+            display: flex;
+            align-items: center;
+
+            gap: 10px;
+
+            padding: 10px 12px;
+
+            cursor: pointer;
+        }
+
+        .dropdown-item:hover {
+            background: #f5f5f5;
+        }
+
+        /* RIGHT CONTENT */
+
+        .content {
+            flex: 1;
+
+            display: flex;
+            flex-direction: column;
+
+            overflow: hidden;
+        }
+
+        .content-header {
+            padding: 20px;
+            background: white;
+            border-bottom: 1px solid #ddd;
+
+            font-size: 20px;
+            font-weight: bold;
+        }
+
+        /* IMAGE AREA */
+
+        .image-container {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+        }
+
+        .image-grid {
+            display: grid;
+
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+
+            gap: 20px;
+        }
+
+        .image-card {
+            background: white;
+            border-radius: 12px;
+            overflow: hidden;
+
+            box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+
+            transition: 0.2s;
+        }
+
+        .image-card:hover {
+            transform: translateY(-4px);
+        }
+
+        .image-card img {
+            width: 100%;
+            height: 180px;
+            object-fit: cover;
+            display: block;
+        }
+
+        .image-info {
+            padding: 12px;
+        }
+
+        .image-title {
+            font-size: 14px;
+            font-weight: bold;
+            margin-bottom: 6px;
+        }
+
+        .image-desc {
+            font-size: 13px;
+            color: #666;
+        }
+
+        /* PAGINATION */
+
+        .pagination {
+            padding: 16px;
+            background: white;
+            border-top: 1px solid #ddd;
+
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+        }
+
+        .page-btn {
+            padding: 8px 14px;
+            border: 1px solid #ccc;
+            background: white;
+            cursor: pointer;
+            border-radius: 8px;
+        }
+
+        .page-btn.active {
+            background: #111;
+            color: white;
+            border-color: #111;
+        }
+
+        .page-btn:hover {
+            background: #eee;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="app vertical">
+
+    <!-- LEFT FILTER -->
+
+    <div class="top-filters">
+
+    <!-- STORE -->
+
+    <div class="dropdown-container">
+
+        <div class="dropdown-label">
+            Store
+        </div>
+
+        <div class="dropdown">
+            <button
+                type="button"
+                class="dropdown-trigger"
+                onclick="toggleDropdown('storeDropdown')"
+            >
+                <span id="storeTriggerText">All stores</span>
+                <span>▼</span>
+            </button>
+
+            <div class="dropdown-panel" id="storeDropdown">
+                <input
+                    type="text"
+                    id="storeSearch"
+                    class="dropdown-search"
+                    placeholder="Search store..."
+                    onkeyup="filterStoreOptions()"
+                >
+
+                <div
+                    class="dropdown-options"
+                    id="storeOptions"
+                ></div>
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- CATEGORY -->
+
+    <div class="dropdown-container">
+
+        <div class="dropdown-label">
+            Category
+        </div>
+
+        <div class="dropdown">
+            <button
+                type="button"
+                class="dropdown-trigger"
+                onclick="toggleDropdown('categoryDropdown')"
+            >
+                <span id="categoryTriggerText">All categories</span>
+                <span>▼</span>
+            </button>
+
+            <div class="dropdown-panel" id="categoryDropdown">
+                <input
+                    type="text"
+                    id="categorySearch"
+                    class="dropdown-search"
+                    placeholder="Search category..."
+                    onkeyup="filterCategoryOptions()"
+                >
+
+                <div
+                    class="dropdown-options"
+                    id="categoryOptions"
+                ></div>
+            </div>
+
+        </div>
+
+    </div>
+
+    </div>
+
+    <!-- RIGHT CONTENT -->
+
+    <main class="content">
+
+        <div class="content-header">
+            Image Results
+        </div>
+
+        <div class="image-container">
+
+            <div class="image-grid" id="imageGrid"></div>
+
+        </div>
+
+        <!-- PAGINATION -->
+
+        <div class="pagination" id="pagination"></div>
+
+    </main>
+
+</div>
+
+</body>
+
+<script>
+
+let storeCategories = {}
+
+let selectedStores = []
+
+let selectedCategories = []
+
+function toggleDropdown(panelId) {
+    const panel = document.getElementById(panelId)
+    const dropdown = panel.closest('.dropdown')
+    const isOpen = dropdown.classList.contains('open')
+
+    document.querySelectorAll('.dropdown').forEach(el => {
+        el.classList.remove('open')
+    })
+
+    if (!isOpen) {
+        dropdown.classList.add('open')
+    }
+}
+
+function updateTriggerText() {
+    const storeTrigger = document.getElementById('storeTriggerText')
+    const categoryTrigger = document.getElementById('categoryTriggerText')
+
+    storeTrigger.innerText =
+        selectedStores.length ? selectedStores.join(', ') : 'All stores'
+
+    categoryTrigger.innerText =
+        selectedCategories.length ? selectedCategories.join(', ') : 'All categories'
+}
+
+document.addEventListener('click', (event) => {
+    if (!event.target.closest('.dropdown')) {
+        document.querySelectorAll('.dropdown').forEach(el => {
+            el.classList.remove('open')
+        })
+    }
+})
+
+</script>
+<script>
+
+async function loadFilters() {
+
+    const res =
+        await fetch('/api/filters/')
+
+    const data =
+        await res.json()
+
+    storeCategories =
+        data.store_categories || {}
+
+    renderStoreOptions(data.stores)
+    renderCategoryOptions()
+    updateTriggerText()
+}
+
+</script>
+<script>
+
+function renderStoreOptions(stores) {
+
+    const container =
+        document.getElementById('storeOptions')
+
+    container.innerHTML = ''
+
+    stores.forEach(store => {
+
+        container.innerHTML += `
+            <label class="dropdown-item">
+
+                <input
+                    type="checkbox"
+                    value="${store}"
+                    onchange="onStoreChange()"
+                >
+
+                ${store}
+
+            </label>
+        `
+    })
+
+    updateTriggerText()
+}
+
+</script>
+<script>
+
+function onStoreChange() {
+
+    const checked =
+        document.querySelectorAll(
+            '#storeOptions input:checked'
+        )
+
+    selectedStores =
+        [...checked].map(x => x.value)
+
+    renderCategoryOptions()
+    filterCategoryOptions()
+    updateTriggerText()
+
+    loadImages(1)
+}
+
+function renderCategoryOptions() {
+
+    const container =
+        document.getElementById('categoryOptions')
+
+    container.innerHTML = ''
+
+    const categorySet = new Set()
+
+    const storesToUse =
+        selectedStores.length > 0
+            ? selectedStores
+            : Object.keys(storeCategories)
+
+    storesToUse.forEach(store => {
+
+        const categories =
+            storeCategories[store] || []
+
+        categories.forEach(c => {
+            categorySet.add(c)
+        })
+    })
+
+    const categories =
+        [...categorySet]
+
+    selectedCategories =
+        selectedCategories.filter(category =>
+            categorySet.has(category)
+        )
+
+    categories.forEach(category => {
+
+        container.innerHTML += `
+            <label class="dropdown-item">
+
+                <input
+                    type="checkbox"
+                    value="${category}"
+                    ${selectedCategories.includes(category) ? 'checked' : ''}
+                    onchange="onCategoryChange()"
+                >
+
+                ${category}
+
+            </label>
+        `
+    })
+
+    updateTriggerText()
+}
+
+</script>
+<script>
+
+function onCategoryChange() {
+
+    const checked =
+        document.querySelectorAll(
+            '#categoryOptions input:checked'
+        )
+
+    selectedCategories =
+        [...checked].map(x => x.value)
+
+    updateTriggerText()
+    loadImages(1)
+}
+
+</script>
+<script>
+
+function filterStoreOptions() {
+
+    const keyword =
+        document.getElementById('storeSearch')
+            .value
+            .toLowerCase()
+
+    const items =
+        document.querySelectorAll(
+            '#storeOptions .dropdown-item'
+        )
+
+    items.forEach(item => {
+
+        item.style.display =
+            item.innerText
+                .toLowerCase()
+                .includes(keyword)
+                ? 'flex'
+                : 'none'
+    })
+}
+
+function filterCategoryOptions() {
+
+    const keyword =
+        document.getElementById('categorySearch')
+            .value
+            .toLowerCase()
+
+    const items =
+        document.querySelectorAll(
+            '#categoryOptions .dropdown-item'
+        )
+
+    items.forEach(item => {
+
+        item.style.display =
+            item.innerText
+                .toLowerCase()
+                .includes(keyword)
+                ? 'flex'
+                : 'none'
+    })
+}
+
+</script>
+
+<script>
+
+let currentPage = 1
+
+async function loadImages(page=1) {
+
+    currentPage = page
+
+    const params =
+        new URLSearchParams()
+
+    params.append('page', page)
+
+    selectedStores.forEach(store => {
+        params.append('stores[]', store)
+    })
+
+    selectedCategories.forEach(category => {
+        params.append('categories[]', category)
+    })
+
+    const res =
+        await fetch(
+            `/api/images/?${params.toString()}`
+        )
+
+    const data =
+        await res.json()
+
+    renderImages(data.items)
+
+    renderPagination(
+        data.total_pages,
+        data.page
+    )
+}
+
+function renderImages(items) {
+
+    const grid = document.getElementById('imageGrid')
+
+    grid.innerHTML = ''
+
+    if (!items.length) {
+        grid.innerHTML = `
+            <div class="image-card">
+                <div class="image-info">
+                    <div class="image-title">No results</div>
+                    <div class="image-desc">
+                        No images match the current filters.
+                    </div>
+                </div>
+            </div>
+        `
+        return
+    }
+
+    items.forEach(item => {
+
+        grid.innerHTML += `
+            <div class="image-card">
+
+                <img src="${item.image_url}" />
+
+                <div class="image-info">
+                    <div class="image-title">
+                        ${item.title}
+                    </div>
+
+                    <div class="image-desc">
+                        ${item.store} • ${item.category}
+                    </div>
+                </div>
+
+            </div>
+        `
+    })
+}
+
+</script>
+<script>
+
+function renderPagination(totalPages, currentPage) {
+
+    const container =
+        document.getElementById('pagination')
+
+    container.innerHTML = ''
+
+    for (let i = 1; i <= totalPages; i++) {
+
+        container.innerHTML += `
+            <button
+                class="page-btn ${i === currentPage ? 'active' : ''}"
+                onclick="loadImages(${i})"
+            >
+                ${i}
+            </button>
+        `
+    }
+}
+
+</script>
+<script>
+
+function onFilterChange() {
+    loadImages(1)
+}
+
+loadFilters()
+loadImages()
+
+</script>
+</html>

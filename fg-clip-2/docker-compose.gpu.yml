@@ -1,0 +1,23 @@
+# docker-compose.gpu.yml
+services:
+  fgclip2-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DEVICE_PREF: auto
+      TORCH_DTYPE: auto
+      UVICORN_WORKERS: "1"
+      PYTORCH_NVML_BASED_CUDA_CHECK: "1"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+

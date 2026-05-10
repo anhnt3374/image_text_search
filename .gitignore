@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Env files (keep .env.example)
+.env
+*/.env
+
+# Django
+ui/db.sqlite3
+
+# Script artifacts
+script/cache/
+
+# OS
+.DS_Store
