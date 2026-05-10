@@ -46,7 +46,6 @@ Tests use FastAPI's `TestClient` with a `FakeEmbeddingService` injected through 
 
 ### Known gotchas
 
-- `Dockerfile.cpu` and `Dockerfile.gpu` `COPY requirements-common.txt` and `.env.example`, but **neither file exists in the repo**. Docker builds will fail until those are added or the Dockerfiles are pointed at `requirements.txt`. If the user asks why a build fails, this is the first thing to check.
 - `trust_remote_code=True` is required — the FG-CLIP2 repo registers a custom `Fgclip2Model` class. Don't remove this flag.
 
 ## ui (Django) service
