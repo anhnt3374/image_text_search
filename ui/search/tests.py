@@ -29,3 +29,26 @@ class KneedleCutTests(TestCase):
         cut_at, elbow = cut(scores)
         self.assertGreaterEqual(cut_at, 1)
         self.assertLessEqual(cut_at, 50)
+
+
+from unittest.mock import patch, MagicMock
+
+from search.embed_client import embed_text, EmbedError
+
+
+class EmbedClientTests(TestCase):
+    @patch("search.embed_client.httpx.post")
+    def test_embed_text_returns_vector(self, mock_post):
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"embeddings": [[0.1, 0.2, 0.3]]}
+        mock_response.raise_for_status.return_value = None
+        mock_post.return_value = mock_response
+        vec = embed_text("hello")
+        self.assertEqual(vec, [0.1, 0.2, 0.3])
+
+    @patch("search.embed_client.httpx.post")
+    def test_embed_text_raises_embed_error_on_http_failure(self, mock_post):
+        import httpx
+        mock_post.side_effect = httpx.RequestError("boom", request=MagicMock())
+        with self.assertRaises(EmbedError):
+            embed_text("hello")
