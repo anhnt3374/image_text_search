@@ -197,3 +197,59 @@ class RerankClusterTests(TestCase):
         # Cluster 0 = ids 0..3, cluster 1 = ids 4..7.
         self.assertTrue({0, 1, 2, 3, 4, 5, 6, 7}.issubset(kept_ids))
         self.assertLess(len(out_items), 20)
+
+
+from search.rerank import mmr_rerank
+
+
+class RerankMMRTests(TestCase):
+    def _items(self, n):
+        return [{"id": i} for i in range(n)]
+
+    def test_empty_input_safe(self):
+        items, scores = mmr_rerank([], np.zeros((0, 4), dtype=np.float32), [], lam=0.7)
+        self.assertEqual(items, [])
+        self.assertEqual(scores, [])
+
+    def test_lambda_one_equals_score_order(self):
+        vecs = np.array(
+            [_unit_vec([1.0, 0.01 * i, 0.0]) for i in range(5)],
+            dtype=np.float32,
+        )
+        scores = [0.5, 0.9, 0.2, 0.7, 0.3]
+        items = self._items(5)
+        out_items, out_scores = mmr_rerank(items, vecs, scores, lam=1.0)
+        self.assertEqual([it["id"] for it in out_items], [1, 3, 0, 4, 2])
+        self.assertEqual(out_scores, [0.9, 0.7, 0.5, 0.3, 0.2])
+
+    def test_lambda_zero_picks_diverse(self):
+        # First pick is highest-score, after that pure diversity.
+        # Vectors: first along +x, then +y, then +x again, then +z.
+        # Scores all equal so first pick is index 0 by stability.
+        vecs = np.array([
+            _unit_vec([1.0, 0.0, 0.0]),  # 0
+            _unit_vec([1.0, 0.0, 0.0]),  # 1 (same as 0)
+            _unit_vec([0.0, 1.0, 0.0]),  # 2 (orthogonal to 0)
+            _unit_vec([0.0, 0.0, 1.0]),  # 3 (orthogonal to 0 and 2)
+        ], dtype=np.float32)
+        scores = [0.9, 0.8, 0.5, 0.4]
+        items = self._items(4)
+        out_items, _ = mmr_rerank(items, vecs, scores, lam=0.0)
+        # First pick: highest score → id 0.
+        self.assertEqual(out_items[0]["id"], 0)
+        # Second pick (lam=0 → pure min similarity to selected): id 2 or 3 (cos=0)
+        # not id 1 (cos=1).
+        self.assertIn(out_items[1]["id"], {2, 3})
+
+    def test_two_cluster_interleaving(self):
+        # Two clusters, lambda=0.5 should interleave.
+        vecs_a = [_unit_vec([1.0, 0.01 * i, 0.0]) for i in range(3)]
+        vecs_b = [_unit_vec([0.0, 1.0, 0.01 * i]) for i in range(3)]
+        vecs = np.array(vecs_a + vecs_b, dtype=np.float32)
+        scores = [0.9, 0.88, 0.86, 0.85, 0.82, 0.80]
+        items = self._items(6)
+        out_items, _ = mmr_rerank(items, vecs, scores, lam=0.5)
+        # First pick is the highest score in cluster A (id 0).
+        self.assertEqual(out_items[0]["id"], 0)
+        # Second pick should be from cluster B (ids 3..5), not from A (ids 1..2).
+        self.assertIn(out_items[1]["id"], {3, 4, 5})

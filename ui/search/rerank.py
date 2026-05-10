@@ -70,3 +70,50 @@ def cluster_rerank(
             out_items.append(items[i])
             out_scores.append(scores[i])
     return out_items, out_scores
+
+
+def mmr_rerank(
+    items: list[dict],
+    vectors: np.ndarray,
+    scores: list[float],
+    lam: float = 0.7,
+) -> tuple[list[dict], list[float]]:
+    """Maximal Marginal Relevance greedy reorder.
+
+    First pick = argmax(scores). Each subsequent pick maximizes
+        lam * score_i - (1 - lam) * max_{j in selected} cosine(v_i, v_j)
+
+    All input items are returned, just reordered. Scores are passed through.
+    """
+    n = len(items)
+    if n == 0:
+        return [], []
+
+    V = _normalize(vectors.astype(np.float32))
+    sim = V @ V.T
+
+    scores_arr = np.asarray(scores, dtype=np.float32)
+    selected: list[int] = []
+    remaining = set(range(n))
+
+    first = int(np.argmax(scores_arr))
+    selected.append(first)
+    remaining.discard(first)
+
+    while remaining:
+        # max similarity to any selected item, per remaining index.
+        sel_idx = np.array(selected, dtype=np.int64)
+        max_sim_to_sel = sim[:, sel_idx].max(axis=1)  # (N,)
+        best_i = -1
+        best_val = -float("inf")
+        for i in remaining:
+            mmr = lam * float(scores_arr[i]) - (1.0 - lam) * float(max_sim_to_sel[i])
+            if mmr > best_val:
+                best_val = mmr
+                best_i = i
+        selected.append(best_i)
+        remaining.discard(best_i)
+
+    out_items = [items[i] for i in selected]
+    out_scores = [scores[i] for i in selected]
+    return out_items, out_scores
