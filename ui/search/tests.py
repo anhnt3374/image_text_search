@@ -52,3 +52,62 @@ class EmbedClientTests(TestCase):
         mock_post.side_effect = httpx.RequestError("boom", request=MagicMock())
         with self.assertRaises(EmbedError):
             embed_text("hello")
+
+from django.test import Client
+
+
+class FilterApiTests(TestCase):
+    @patch("search.views.milvus_client")
+    def test_filter_api_returns_stores_and_categories(self, mock_mc):
+        mock_mc.list_categories.return_value = ["weiß", "bester papa ever"]
+        resp = Client().get("/api/filters/")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["stores"], ["Sample User"])
+        self.assertIn("weiß", body["categories"])
+
+    @patch("search.views.milvus_client")
+    def test_filter_api_503_on_milvus_failure(self, mock_mc):
+        mock_mc.list_categories.side_effect = RuntimeError("down")
+        resp = Client().get("/api/filters/")
+        self.assertEqual(resp.status_code, 503)
+
+
+class SearchApiTests(TestCase):
+    def _fake_hits(self, scores):
+        hits = []
+        for i, s in enumerate(scores):
+            h = MagicMock()
+            h.distance = s
+            h.entity.get = lambda key, _i=i: {
+                "clipart_id": _i,
+                "clipart_name": f"name {_i}",
+                "url": f"https://x/{_i}.png",
+                "category": "weiß",
+            }[key]
+            hits.append(h)
+        return [hits]
+
+    def test_empty_q_returns_400(self):
+        resp = Client().get("/api/search/", {"q": ""})
+        self.assertEqual(resp.status_code, 400)
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_happy_path(self, mock_mc, _mock_embed):
+        scores = [0.9 - 0.001 * i for i in range(50)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        resp = Client().get("/api/search/", {"q": "best dad"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["total"], 50)
+        self.assertGreater(len(body["items"]), 0)
+        self.assertLessEqual(body["cut_at"], 50)
+
+    @patch("search.views.embed_text")
+    @patch("search.views.milvus_client")
+    def test_search_api_503_when_embed_fails(self, _mc, mock_embed):
+        from search.embed_client import EmbedError
+        mock_embed.side_effect = EmbedError("boom")
+        resp = Client().get("/api/search/", {"q": "test"})
+        self.assertEqual(resp.status_code, 503)
