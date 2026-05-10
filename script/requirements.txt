@@ -1,0 +1,9 @@
+pymilvus>=2.4,<3
+kneed>=0.8
+Pillow==12.2.0
+requests>=2.31
+python-dotenv>=1.0
+numpy>=1.26
+transformers>=4.57,<5
+torch==2.9.1
+torchvision==0.24.1
