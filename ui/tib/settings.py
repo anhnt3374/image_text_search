@@ -125,7 +125,9 @@ MILVUS_PORT       = int(_os.getenv("MILVUS_PORT", "19530"))
 MILVUS_COLLECTION = _os.getenv("MILVUS_COLLECTION", "cliparts")
 FGCLIP_URL        = _os.getenv("FGCLIP_URL", "http://localhost:8000")
 SEARCH_TOP_K      = int(_os.getenv("SEARCH_TOP_K", "1000"))
-SEARCH_EF         = int(_os.getenv("SEARCH_EF", "256"))
+SEARCH_EF         = int(_os.getenv("SEARCH_EF", "1024"))
+CLUSTER_COSINE_THRESHOLD = float(_os.getenv("CLUSTER_COSINE_THRESHOLD", "0.85"))
+MMR_LAMBDA_DEFAULT       = float(_os.getenv("MMR_LAMBDA_DEFAULT", "0.7"))
 
 # Override DEBUG/ALLOWED_HOSTS from env when running in container
 if _os.getenv("DJANGO_DEBUG", "").lower() in ("0", "false", "no"):
