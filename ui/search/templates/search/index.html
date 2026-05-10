@@ -7,29 +7,66 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: Arial, sans-serif; background: #f5f5f5; min-height: 100vh; }
-    header { background: white; border-bottom: 1px solid #ddd; padding: 16px; }
+    header { background: white; border-bottom: 1px solid #ddd; padding: 16px; position: relative; }
     .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
     .row + .row { margin-top: 12px; }
     input[type=text] { flex: 1; padding: 10px 12px; font-size: 16px; border: 1px solid #ccc; border-radius: 4px; }
     button { padding: 10px 18px; font-size: 16px; cursor: pointer; border: none; border-radius: 4px; background: #1976d2; color: white; }
     button:disabled { background: #999; cursor: not-allowed; }
-    select[disabled] { color: #444; background: #eee; padding: 8px; border: 1px solid #ccc; border-radius: 4px; }
-    .chip-row { display: flex; flex-wrap: wrap; gap: 6px; max-height: 90px; overflow-y: auto; padding: 4px; border: 1px solid #ddd; border-radius: 4px; }
-    .chip { padding: 4px 10px; font-size: 13px; background: #eee; border-radius: 12px; cursor: pointer; user-select: none; }
-    .chip.active { background: #1976d2; color: white; }
+    button.icon { padding: 8px 12px; background: #eee; color: #333; border: 1px solid #ccc; }
+    button.icon:hover { background: #ddd; }
+    select { padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; background: white; }
+    select[disabled] { color: #444; background: #eee; }
+    label.field { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+
+    /* Multi-select dropdown for categories */
+    .ms { position: relative; flex: 1; min-width: 280px; }
+    .ms-control {
+      display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+      padding: 4px; border: 1px solid #ccc; border-radius: 4px;
+      background: white; min-height: 38px; cursor: text;
+    }
+    .ms-control.focused { border-color: #1976d2; box-shadow: 0 0 0 2px rgba(25,118,210,.15); }
+    .ms-tag {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: #1976d2; color: white; font-size: 12px;
+      padding: 3px 6px 3px 8px; border-radius: 12px;
+    }
+    .ms-tag-x { cursor: pointer; font-weight: bold; opacity: .8; }
+    .ms-tag-x:hover { opacity: 1; }
+    .ms-input { flex: 1; min-width: 80px; border: none; outline: none; padding: 4px; font-size: 14px; background: transparent; }
+    .ms-dropdown {
+      position: absolute; top: 100%; left: 0; right: 0; z-index: 20;
+      max-height: 240px; overflow-y: auto;
+      background: white; border: 1px solid #ccc; border-top: none;
+      border-radius: 0 0 4px 4px;
+      box-shadow: 0 4px 8px rgba(0,0,0,.08);
+    }
+    .ms-option {
+      padding: 8px 12px; font-size: 14px; cursor: pointer;
+    }
+    .ms-option:hover, .ms-option.active { background: #e3f2fd; }
+    .ms-option.disabled { color: #999; cursor: default; background: white; }
+    .ms-empty { padding: 8px 12px; color: #888; font-size: 13px; }
+
+    /* Cheat menu panel */
+    .cheat-panel {
+      position: absolute; right: 16px; top: calc(100% - 4px); z-index: 30;
+      background: white; border: 1px solid #ccc; border-radius: 6px;
+      box-shadow: 0 6px 16px rgba(0,0,0,.12);
+      padding: 14px 16px; min-width: 240px;
+    }
+    .cheat-panel h4 { font-size: 13px; color: #555; margin-bottom: 10px; text-transform: uppercase; letter-spacing: .5px; }
+    .cheat-panel .field-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .cheat-panel .field-row + .field-row { margin-top: 10px; }
+    .cheat-panel select { min-width: 110px; }
+
     .status { padding: 8px 16px; font-size: 13px; color: #555; background: #fafafa; border-bottom: 1px solid #eee; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; padding: 16px; }
     .tile {
       position: relative;
       aspect-ratio: 1 / 1;
-      background-color: #7f7f7f;
-      background-image:
-        linear-gradient(45deg, #888 25%, transparent 25%),
-        linear-gradient(-45deg, #888 25%, transparent 25%),
-        linear-gradient(45deg, transparent 75%, #888 75%),
-        linear-gradient(-45deg, transparent 75%, #888 75%);
-      background-size: 20px 20px;
-      background-position: 0 0, 0 10px, 10px -10px, 10px 0;
+      background: #d0d0d0;
       border-radius: 6px;
       overflow: hidden;
       display: flex;
@@ -52,12 +89,52 @@
     <div class="row">
       <input id="q" type="text" placeholder="Search images by text..." autofocus />
       <button id="searchBtn">Search</button>
+      <button id="cheatBtn" class="icon" type="button" title="Tweak parameters">⚙ Cheat</button>
     </div>
     <div class="row">
-      <label style="font-size:13px;">Store:</label>
+      <label class="field">Store:</label>
       <select id="store" disabled><option>Sample User</option></select>
-      <label style="font-size:13px;">Categories:</label>
-      <div id="categoryChips" class="chip-row" style="flex:1;">Loading…</div>
+      <label class="field">Categories:</label>
+      <div class="ms" id="catMs">
+        <div class="ms-control" id="catControl">
+          <input id="catInput" class="ms-input" type="text" placeholder="Search categories…" autocomplete="off" />
+        </div>
+        <div class="ms-dropdown" id="catDropdown" hidden></div>
+      </div>
+    </div>
+
+    <div class="cheat-panel" id="cheatPanel" hidden>
+      <h4>Cheat menu</h4>
+      <div class="field-row">
+        <label for="topK">Top K</label>
+        <select id="topK">
+          <option value="10">10</option>
+          <option value="20">20</option>
+          <option value="50">50</option>
+          <option value="100">100</option>
+          <option value="200">200</option>
+          <option value="500">500</option>
+          <option value="1000" selected>1000</option>
+          <option value="2000">2000</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <label for="rerank">Rerank</label>
+        <select id="rerank">
+          <option value="none" selected>None</option>
+          <option value="cluster">Cluster (knee)</option>
+          <option value="mmr">MMR</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <label for="mmrLambda">λ (MMR)</label>
+        <select id="mmrLambda" disabled>
+          <option value="0.3">0.3</option>
+          <option value="0.5">0.5</option>
+          <option value="0.7" selected>0.7</option>
+          <option value="0.9">0.9</option>
+        </select>
+      </div>
     </div>
   </header>
   <div id="status" class="status">Type a query and press Search.</div>
@@ -66,37 +143,167 @@
   <script>
     const $q = document.getElementById('q');
     const $btn = document.getElementById('searchBtn');
-    const $chips = document.getElementById('categoryChips');
     const $status = document.getElementById('status');
     const $grid = document.getElementById('grid');
+    const $cheatBtn = document.getElementById('cheatBtn');
+    const $cheatPanel = document.getElementById('cheatPanel');
+    const $topK = document.getElementById('topK');
+    const $rerank = document.getElementById('rerank');
+    const $mmrLambda = document.getElementById('mmrLambda');
 
-    const selected = new Set();
+    $rerank.addEventListener('change', () => {
+      $mmrLambda.disabled = ($rerank.value !== 'mmr');
+    });
+
+    // Categories multi-select state
+    const $catMs = document.getElementById('catMs');
+    const $catControl = document.getElementById('catControl');
+    const $catInput = document.getElementById('catInput');
+    const $catDropdown = document.getElementById('catDropdown');
+
+    let allCategories = [];
+    const selectedCats = new Set();
+    let activeIdx = -1;
+    let visibleOptions = [];
+
+    function renderTags() {
+      // Remove existing tags but keep input
+      [...$catControl.querySelectorAll('.ms-tag')].forEach(n => n.remove());
+      [...selectedCats].forEach(cat => {
+        const tag = document.createElement('span');
+        tag.className = 'ms-tag';
+        const text = document.createElement('span');
+        text.textContent = cat;
+        const x = document.createElement('span');
+        x.className = 'ms-tag-x';
+        x.textContent = '×';
+        x.onclick = (e) => {
+          e.stopPropagation();
+          selectedCats.delete(cat);
+          renderTags();
+          renderDropdown();
+        };
+        tag.appendChild(text);
+        tag.appendChild(x);
+        $catControl.insertBefore(tag, $catInput);
+      });
+    }
+
+    function renderDropdown() {
+      const q = $catInput.value.trim().toLowerCase();
+      visibleOptions = allCategories
+        .filter(c => !selectedCats.has(c))
+        .filter(c => !q || c.toLowerCase().includes(q));
+
+      $catDropdown.innerHTML = '';
+      if (!visibleOptions.length) {
+        const empty = document.createElement('div');
+        empty.className = 'ms-empty';
+        empty.textContent = q ? 'No matches.' : 'No more categories.';
+        $catDropdown.appendChild(empty);
+        activeIdx = -1;
+        return;
+      }
+      visibleOptions.forEach((cat, i) => {
+        const opt = document.createElement('div');
+        opt.className = 'ms-option' + (i === activeIdx ? ' active' : '');
+        opt.textContent = cat;
+        opt.onmousedown = (e) => {
+          e.preventDefault();   // keep focus on input
+          selectedCats.add(cat);
+          $catInput.value = '';
+          renderTags();
+          renderDropdown();
+        };
+        $catDropdown.appendChild(opt);
+      });
+      if (activeIdx >= visibleOptions.length) activeIdx = visibleOptions.length - 1;
+    }
+
+    function showDropdown() {
+      $catDropdown.hidden = false;
+      $catControl.classList.add('focused');
+      renderDropdown();
+    }
+    function hideDropdown() {
+      $catDropdown.hidden = true;
+      $catControl.classList.remove('focused');
+      activeIdx = -1;
+    }
+
+    $catControl.addEventListener('click', () => $catInput.focus());
+    $catInput.addEventListener('focus', showDropdown);
+    $catInput.addEventListener('input', () => { activeIdx = -1; showDropdown(); });
+    $catInput.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (visibleOptions.length) {
+          activeIdx = (activeIdx + 1) % visibleOptions.length;
+          renderDropdown();
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (visibleOptions.length) {
+          activeIdx = activeIdx <= 0 ? visibleOptions.length - 1 : activeIdx - 1;
+          renderDropdown();
+        }
+      } else if (e.key === 'Enter') {
+        if (activeIdx >= 0 && visibleOptions[activeIdx]) {
+          e.preventDefault();
+          selectedCats.add(visibleOptions[activeIdx]);
+          $catInput.value = '';
+          renderTags();
+          renderDropdown();
+        } else if (!$catInput.value.trim()) {
+          // Enter on empty input → run search
+          runSearch();
+        }
+      } else if (e.key === 'Backspace' && !$catInput.value && selectedCats.size) {
+        const last = [...selectedCats].pop();
+        selectedCats.delete(last);
+        renderTags();
+        renderDropdown();
+      } else if (e.key === 'Escape') {
+        hideDropdown();
+        $catInput.blur();
+      }
+    });
+
+    document.addEventListener('mousedown', (e) => {
+      if (!$catMs.contains(e.target)) hideDropdown();
+      if (!$cheatPanel.contains(e.target) && e.target !== $cheatBtn) $cheatPanel.hidden = true;
+    });
+
+    $cheatBtn.addEventListener('click', () => {
+      $cheatPanel.hidden = !$cheatPanel.hidden;
+    });
 
     async function loadFilters() {
       try {
         const r = await fetch('/api/filters/');
         if (!r.ok) throw new Error(`filters HTTP ${r.status}`);
         const data = await r.json();
-        $chips.innerHTML = '';
-        data.categories.forEach(cat => {
-          const c = document.createElement('span');
-          c.className = 'chip';
-          c.textContent = cat;
-          c.onclick = () => {
-            if (selected.has(cat)) { selected.delete(cat); c.classList.remove('active'); }
-            else { selected.add(cat); c.classList.add('active'); }
-          };
-          $chips.appendChild(c);
-        });
+        allCategories = data.categories || [];
+        renderDropdown();
       } catch (e) {
-        $chips.innerHTML = '<span style="color:#c00">Failed to load categories.</span>';
+        const err = document.createElement('div');
+        err.className = 'ms-empty';
+        err.style.color = '#c00';
+        err.textContent = 'Failed to load categories.';
+        $catDropdown.innerHTML = '';
+        $catDropdown.appendChild(err);
       }
     }
 
     function buildSearchUrl(q) {
       const u = new URL('/api/search/', window.location.origin);
       u.searchParams.set('q', q);
-      selected.forEach(c => u.searchParams.append('categories[]', c));
+      selectedCats.forEach(c => u.searchParams.append('categories[]', c));
+      u.searchParams.set('top', $topK.value);
+      u.searchParams.set('rerank', $rerank.value);
+      if ($rerank.value === 'mmr') {
+        u.searchParams.set('mmr_lambda', $mmrLambda.value);
+      }
       return u.toString();
     }
 
@@ -121,7 +328,10 @@
         });
       }
       const elbow = body.elbow_score == null ? '—' : body.elbow_score.toFixed(3);
-      $status.textContent = `${body.items.length} shown · cut@${body.cut_at}/${body.total} · elbow=${elbow}`;
+      const rerankLabel = $rerank.value === 'mmr'
+        ? `mmr(λ=${$mmrLambda.value})`
+        : $rerank.value;
+      $status.textContent = `${body.items.length} shown · cut@${body.cut_at}/${body.total} · elbow=${elbow} · top=${$topK.value} · rerank=${rerankLabel}`;
     }
 
     async function runSearch() {
