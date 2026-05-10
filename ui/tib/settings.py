@@ -116,3 +116,20 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = 'static/'
+
+# --- Image-search service wiring ----------------------------------------------
+import os as _os
+
+MILVUS_HOST       = _os.getenv("MILVUS_HOST", "localhost")
+MILVUS_PORT       = int(_os.getenv("MILVUS_PORT", "19530"))
+MILVUS_COLLECTION = _os.getenv("MILVUS_COLLECTION", "cliparts")
+FGCLIP_URL        = _os.getenv("FGCLIP_URL", "http://localhost:8000")
+SEARCH_TOP_K      = int(_os.getenv("SEARCH_TOP_K", "1000"))
+SEARCH_EF         = int(_os.getenv("SEARCH_EF", "256"))
+
+# Override DEBUG/ALLOWED_HOSTS from env when running in container
+if _os.getenv("DJANGO_DEBUG", "").lower() in ("0", "false", "no"):
+    DEBUG = False
+_allowed = _os.getenv("DJANGO_ALLOWED_HOSTS", "")
+if _allowed:
+    ALLOWED_HOSTS = [h.strip() for h in _allowed.split(",") if h.strip()]
