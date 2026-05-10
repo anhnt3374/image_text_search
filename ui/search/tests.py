@@ -253,3 +253,108 @@ class RerankMMRTests(TestCase):
         self.assertEqual(out_items[0]["id"], 0)
         # Second pick should be from cluster B (ids 3..5), not from A (ids 1..2).
         self.assertIn(out_items[1]["id"], {3, 4, 5})
+
+
+class SearchApiRerankTests(TestCase):
+    def _fake_hits(self, scores):
+        hits = []
+        for i, s in enumerate(scores):
+            h = MagicMock()
+            h.distance = s
+            h.entity.get = lambda key, _i=i: {
+                "clipart_id": _i,
+                "clipart_name": f"name {_i}",
+                "url": f"https://x/{_i}.png",
+                "category": "weiß",
+            }[key]
+            hits.append(h)
+        return [hits]
+
+    def _fake_hits_with_vec(self, scores, vec_dim=4):
+        hits = []
+        for i, s in enumerate(scores):
+            h = MagicMock()
+            h.distance = s
+            # cycle through orthogonal-ish directions so we get >=2 clusters
+            direction = [0.0] * vec_dim
+            direction[i % vec_dim] = 1.0
+            entity_dict = {
+                "clipart_id": i,
+                "clipart_name": f"name {i}",
+                "url": f"https://x/{i}.png",
+                "category": "weiß",
+                "embedding": direction,
+            }
+            h.entity.get = lambda key, _d=entity_dict: _d[key]
+            hits.append(h)
+        return [hits]
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_rerank_none_keeps_kneedle(self, mock_mc, _embed):
+        # 100 scores, clear elbow → kneedle should cut.
+        scores = [0.9] * 5 + [0.2] * 95
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        resp = Client().get("/api/search/", {"q": "x", "rerank": "none"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["rerank"], "none")
+        self.assertLess(body["cut_at"], 100)  # kneedle cut something
+        self.assertEqual(body["total"], 100)
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_rerank_cluster_skips_item_kneedle(self, mock_mc, _embed):
+        scores = [0.9 - 0.001 * i for i in range(40)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits_with_vec(scores)
+        resp = Client().get("/api/search/", {"q": "x", "rerank": "cluster"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["rerank"], "cluster")
+        # cluster_rerank reorders within kept clusters; cut_at == len(items),
+        # total still reports raw Milvus count.
+        self.assertEqual(body["cut_at"], len(body["items"]))
+        self.assertGreaterEqual(body["total"], body["cut_at"])
+        self.assertIsNone(body["elbow_score"])
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_rerank_mmr_returns_all_reordered(self, mock_mc, _embed):
+        scores = [0.5 + 0.01 * i for i in range(20)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits_with_vec(scores)
+        resp = Client().get(
+            "/api/search/",
+            {"q": "x", "rerank": "mmr", "mmr_lambda": "0.5"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["rerank"], "mmr")
+        # MMR drops nothing.
+        self.assertEqual(len(body["items"]), 20)
+        self.assertEqual(body["cut_at"], 20)
+        self.assertEqual(body["total"], 20)
+        self.assertIsNone(body["elbow_score"])
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_invalid_rerank_falls_back_to_none(self, mock_mc, _embed):
+        scores = [0.9 - 0.01 * i for i in range(40)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        resp = Client().get("/api/search/", {"q": "x", "rerank": "garbage"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["rerank"], "none")
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_invalid_lambda_uses_default(self, mock_mc, _embed):
+        scores = [0.9 - 0.01 * i for i in range(20)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits_with_vec(scores)
+        resp = Client().get(
+            "/api/search/",
+            {"q": "x", "rerank": "mmr", "mmr_lambda": "99"},  # out of [0,1]
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["rerank"], "mmr")
+        self.assertEqual(len(body["items"]), 20)
