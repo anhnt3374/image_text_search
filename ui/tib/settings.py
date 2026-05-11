@@ -128,6 +128,12 @@ SEARCH_TOP_K      = int(_os.getenv("SEARCH_TOP_K", "1000"))
 SEARCH_EF         = int(_os.getenv("SEARCH_EF", "1024"))
 CLUSTER_COSINE_THRESHOLD = float(_os.getenv("CLUSTER_COSINE_THRESHOLD", "0.85"))
 MMR_LAMBDA_DEFAULT       = float(_os.getenv("MMR_LAMBDA_DEFAULT", "0.7"))
+CUTOFF_DEFAULT           = _os.getenv("CUTOFF_DEFAULT", "knee")  # none | percent | knee
+CUTOFF_PCT_DEFAULT       = float(_os.getenv("CUTOFF_PCT_DEFAULT", "0.5"))
+FLORENCE_METADATA_PATH   = _os.getenv(
+    "FLORENCE_METADATA_PATH",
+    str(BASE_DIR.parent / "florence_metadata.jsonl"),
+)
 
 # Override DEBUG/ALLOWED_HOSTS from env when running in container
 if _os.getenv("DJANGO_DEBUG", "").lower() in ("0", "false", "no"):

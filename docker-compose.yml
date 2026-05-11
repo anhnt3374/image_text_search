@@ -97,6 +97,9 @@ services:
       FGCLIP_URL: http://fg-clip-2:8000
       DJANGO_DEBUG: "False"
       DJANGO_ALLOWED_HOSTS: "*"
+      FLORENCE_METADATA_PATH: /app/florence_metadata.jsonl
+    volumes:
+      - ./florence_metadata.jsonl:/app/florence_metadata.jsonl:ro
     depends_on:
       milvus:
         condition: service_healthy

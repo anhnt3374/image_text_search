@@ -9,7 +9,7 @@ import numpy as np
 
 from .kneedle import cut as kneedle_cut
 
-RERANK_METHODS = ("none", "cluster", "mmr")
+RERANK_METHODS = ("none", "cluster", "mmr", "florence")
 CLUSTER_MIN_FOR_KNEE = 5
 
 

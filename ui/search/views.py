@@ -12,6 +12,8 @@ from django.views.decorators.http import require_GET
 
 from . import milvus_client
 from .embed_client import EmbedError, embed_text
+from .florence_metadata import load_florence_metadata
+from .florence_rerank import florence_rerank
 from .kneedle import cut as kneedle_cut
 from .rerank import RERANK_METHODS, cluster_rerank, mmr_rerank
 
@@ -21,6 +23,7 @@ STORE_NAME = "Sample User"
 MAX_QUERY_LEN = 256
 TOP_K_HARD_MAX = 2000
 RERANK_DEFAULT = "none"
+CUTOFF_METHODS = ("none", "percent", "knee")
 
 
 def _parse_top(raw: str | None, default: int) -> int:
@@ -51,6 +54,59 @@ def _parse_lambda(raw: str | None, default: float) -> float:
     return v
 
 
+def _parse_cutoff(raw: str | None, default: str) -> str:
+    if not raw:
+        return default
+    return raw if raw in CUTOFF_METHODS else default
+
+
+def _parse_pct(raw: str | None, default: float) -> float:
+    if raw is None or raw == "":
+        return default
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if not (0.0 < v <= 1.0):
+        return default
+    return v
+
+
+def _apply_cutoff(
+    items: list[dict],
+    scores: list[float],
+    mode: str,
+    pct: float,
+) -> tuple[list[dict], int, float | None]:
+    """Filter `items` by cutoff. Returns (kept_items, cut_at, elbow_score).
+
+    Order from rerank is preserved (filter, not slice).
+        none    -> keep all
+        percent -> keep items with score >= pct * top_score
+        knee    -> kneedle on score-desc list; keep items at-or-above the elbow
+    """
+    n = len(items)
+    if n == 0 or mode == "none":
+        return items, n, None
+
+    if mode == "percent":
+        top = max(scores)
+        thresh = float(top * pct)
+        kept = [it for it, s in zip(items, scores) if s >= thresh]
+        return kept, len(kept), thresh
+
+    if mode == "knee":
+        sorted_scores = sorted(scores, reverse=True)
+        cut_at_sorted, elbow = kneedle_cut(sorted_scores)
+        if elbow is None or cut_at_sorted >= n or cut_at_sorted <= 0:
+            return items, n, elbow
+        threshold = sorted_scores[cut_at_sorted - 1]
+        kept = [it for it, s in zip(items, scores) if s >= threshold]
+        return kept, len(kept), float(elbow)
+
+    return items, n, None
+
+
 def search(request):
     return render(request, "search/index.html")
 
@@ -76,6 +132,8 @@ def search_api(request):
     categories = request.GET.getlist("categories[]")
     rerank = _parse_rerank(request.GET.get("rerank"))
     mmr_lambda = _parse_lambda(request.GET.get("mmr_lambda"), settings.MMR_LAMBDA_DEFAULT)
+    cutoff = _parse_cutoff(request.GET.get("cutoff"), settings.CUTOFF_DEFAULT)
+    cutoff_pct = _parse_pct(request.GET.get("cutoff_pct"), settings.CUTOFF_PCT_DEFAULT)
 
     try:
         vec = embed_text(q)
@@ -131,20 +189,28 @@ def search_api(request):
         else:
             vectors = np.array([list(e) for e in embeddings], dtype=np.float32)
 
+    if rerank == "florence":
+        florence_meta = load_florence_metadata()
+        if not florence_meta:
+            logger.warning("rerank_florence_metadata_empty | falling back to none")
+            rerank = "none"
+
     if rerank == "cluster":
         items, _ = cluster_rerank(
             raw_items, vectors, raw_scores,
             threshold=settings.CLUSTER_COSINE_THRESHOLD,
         )
-        cut_at = len(items)
-        elbow_score = None
     elif rerank == "mmr":
         items, _ = mmr_rerank(raw_items, vectors, raw_scores, lam=mmr_lambda)
-        cut_at = len(items)
-        elbow_score = None
+    elif rerank == "florence":
+        items, new_scores = florence_rerank(raw_items, raw_scores, q, florence_meta)
+        for it, s in zip(items, new_scores):
+            it["score"] = s
     else:
-        cut_at, elbow_score = kneedle_cut(raw_scores)
-        items = raw_items[:cut_at]
+        items = raw_items
+
+    final_scores = [it["score"] for it in items]
+    items, cut_at, elbow_score = _apply_cutoff(items, final_scores, cutoff, cutoff_pct)
 
     return JsonResponse({
         "items": items,
@@ -152,4 +218,6 @@ def search_api(request):
         "cut_at": cut_at,
         "elbow_score": elbow_score,
         "rerank": rerank,
+        "cutoff": cutoff,
+        "cutoff_pct": cutoff_pct,
     })

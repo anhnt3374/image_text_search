@@ -200,6 +200,67 @@ class RerankClusterTests(TestCase):
 
 
 from search.rerank import mmr_rerank
+from search.florence_rerank import (
+    _bm25_corpus_scores,
+    _fuzzy_token_set,
+    _text_sim_corpus,
+    florence_rerank,
+)
+
+
+class FlorenceRerankTests(TestCase):
+    def test_empty_input_safe(self):
+        items, scores = florence_rerank([], [], "anything", {})
+        self.assertEqual(items, [])
+        self.assertEqual(scores, [])
+
+    def test_bm25_scores_increase_with_term_overlap(self):
+        docs = [
+            ["dress", "with", "handbag"],
+            ["blue", "sky"],
+            ["dress"],
+        ]
+        scores = _bm25_corpus_scores(["dress"], docs)
+        # Doc 0 and 2 both contain "dress"; doc 1 does not.
+        self.assertGreater(scores[0], 0.0)
+        self.assertGreater(scores[2], 0.0)
+        self.assertEqual(scores[1], 0.0)
+
+    def test_fuzzy_exact_match_is_one(self):
+        self.assertEqual(_fuzzy_token_set(["dress"], "a red dress"), 1.0)
+        # Unrelated tokens share a few characters with SequenceMatcher but the
+        # score should be well below the exact-match ceiling.
+        self.assertLess(_fuzzy_token_set(["dress"], "xyz abc"), 0.5)
+
+    def test_text_sim_corpus_in_zero_one(self):
+        texts = ["red dress with handbag", "blue sky", "dress"]
+        sims = _text_sim_corpus("dress", texts)
+        for s in sims:
+            self.assertGreaterEqual(float(s), 0.0)
+            self.assertLessEqual(float(s), 1.0)
+
+    def test_strong_text_signal_promotes_item(self):
+        # CLIP scores essentially tied; only id=1 has matching caption →
+        # final ranking should put id=1 first.
+        items = [
+            {"id": 0, "score": 0.80},
+            {"id": 1, "score": 0.79},
+            {"id": 2, "score": 0.78},
+        ]
+        meta = {
+            0: {"caption": "blue sky", "regions": [], "objects": [], "ocr": ""},
+            1: {"caption": "red dress with handbag", "regions": ["dress", "handbag"],
+                "objects": ["dress", "handbag"], "ocr": ""},
+            2: {"caption": "white shoes", "regions": [], "objects": ["shoe"], "ocr": ""},
+        }
+        out, _ = florence_rerank(items, [0.80, 0.79, 0.78], "red dress handbag", meta)
+        self.assertEqual(out[0]["id"], 1)
+
+    def test_clip_dominates_when_text_signals_absent(self):
+        items = [{"id": 0}, {"id": 1}, {"id": 2}]
+        meta = {}  # no florence metadata → only clip drives the result
+        out, _ = florence_rerank(items, [0.1, 0.9, 0.5], "anything", meta)
+        self.assertEqual([it["id"] for it in out], [1, 2, 0])
 
 
 class RerankMMRTests(TestCase):
@@ -347,6 +408,62 @@ class SearchApiRerankTests(TestCase):
 
     @patch("search.views.embed_text", return_value=[0.0] * 768)
     @patch("search.views.milvus_client")
+    def test_search_api_cutoff_none_keeps_all(self, mock_mc, _embed):
+        # 100 scores with a clear elbow — knee would cut, but cutoff=none should not.
+        scores = [0.9] * 5 + [0.2] * 95
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        resp = Client().get("/api/search/", {"q": "x", "cutoff": "none"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["cutoff"], "none")
+        self.assertEqual(body["cut_at"], 100)
+        self.assertIsNone(body["elbow_score"])
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_cutoff_percent_uses_top_threshold(self, mock_mc, _embed):
+        # Scores 1.0..0.01 step 0.01 (100 items). pct=0.5 → keep score >= 0.5
+        scores = [1.0 - 0.01 * i for i in range(100)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        resp = Client().get(
+            "/api/search/", {"q": "x", "cutoff": "percent", "cutoff_pct": "0.5"}
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["cutoff"], "percent")
+        # top = 1.0, threshold = 0.5, kept = scores >= 0.5 → 51 items (1.0 .. 0.50)
+        self.assertEqual(body["cut_at"], 51)
+        self.assertAlmostEqual(body["elbow_score"], 0.5, places=5)
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_cutoff_knee_default_matches_old_behavior(self, mock_mc, _embed):
+        # With default (knee) cutoff, a clear elbow at index 5 should still cut.
+        scores = [0.9] * 5 + [0.2] * 95
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        resp = Client().get("/api/search/", {"q": "x"})  # cutoff defaults to knee
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["cutoff"], "knee")
+        self.assertLess(body["cut_at"], 100)
+        self.assertIsNotNone(body["elbow_score"])
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_cutoff_invalid_pct_falls_back_to_default(self, mock_mc, _embed):
+        scores = [1.0 - 0.01 * i for i in range(100)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        resp = Client().get(
+            "/api/search/",
+            {"q": "x", "cutoff": "percent", "cutoff_pct": "5.0"},  # out of (0, 1]
+        )
+        body = resp.json()
+        # Default CUTOFF_PCT_DEFAULT is 0.5 → keep score >= 0.5 → 51 items.
+        self.assertEqual(body["cut_at"], 51)
+        self.assertEqual(body["cutoff_pct"], 0.5)
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
     def test_search_api_invalid_lambda_uses_default(self, mock_mc, _embed):
         scores = [0.9 - 0.01 * i for i in range(20)]
         mock_mc.get_collection.return_value.search.return_value = self._fake_hits_with_vec(scores)
@@ -358,6 +475,38 @@ class SearchApiRerankTests(TestCase):
         body = resp.json()
         self.assertEqual(body["rerank"], "mmr")
         self.assertEqual(len(body["items"]), 20)
+
+    @patch("search.views.load_florence_metadata")
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_rerank_florence_reorders(self, mock_mc, _embed, mock_load):
+        # Three results; only id=1 has a caption matching the query → should
+        # be promoted above id=0 even though id=0 has a slightly higher CLIP.
+        scores = [0.81, 0.80, 0.79]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        mock_load.return_value = {
+            0: {"caption": "blue sky", "regions": [], "objects": [], "ocr": ""},
+            1: {"caption": "a red dress with handbag", "regions": ["dress", "handbag"],
+                "objects": ["dress", "handbag"], "ocr": ""},
+            2: {"caption": "white shoes", "regions": [], "objects": ["shoe"], "ocr": ""},
+        }
+        resp = Client().get("/api/search/", {"q": "red dress handbag", "rerank": "florence"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["rerank"], "florence")
+        self.assertEqual(len(body["items"]), 3)
+        self.assertEqual(body["items"][0]["id"], 1)
+
+    @patch("search.views.load_florence_metadata", return_value={})
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_search_api_rerank_florence_falls_back_when_metadata_empty(self, mock_mc, _embed, _load):
+        scores = [0.9 - 0.001 * i for i in range(30)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        resp = Client().get("/api/search/", {"q": "x", "rerank": "florence"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["rerank"], "none")
 
     @patch("search.views.embed_text", return_value=[0.0] * 768)
     @patch("search.views.milvus_client")

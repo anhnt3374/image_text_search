@@ -82,6 +82,16 @@
     .tile .meta .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tile .meta .score { font-variant-numeric: tabular-nums; }
     .empty { padding: 32px; text-align: center; color: #888; }
+
+    .pager { display: flex; justify-content: center; gap: 4px; padding: 16px; flex-wrap: wrap; }
+    .pager button {
+      padding: 6px 10px; font-size: 14px; min-width: 36px;
+      background: white; color: #333; border: 1px solid #ccc; border-radius: 4px;
+    }
+    .pager button:hover:not(:disabled):not(.current) { background: #e3f2fd; border-color: #1976d2; }
+    .pager button.current { background: #1976d2; color: white; border-color: #1976d2; cursor: default; }
+    .pager button:disabled { background: #f5f5f5; color: #999; cursor: not-allowed; border-color: #ddd; }
+    .pager .ellipsis { padding: 6px 4px; color: #888; font-size: 14px; user-select: none; }
   </style>
 </head>
 <body>
@@ -124,6 +134,7 @@
           <option value="none" selected>None</option>
           <option value="cluster">Cluster (knee)</option>
           <option value="mmr">MMR</option>
+          <option value="florence">Florence (4-score)</option>
         </select>
       </div>
       <div class="field-row">
@@ -135,24 +146,50 @@
           <option value="0.9">0.9</option>
         </select>
       </div>
+      <div class="field-row">
+        <label for="cutoff">Cutoff</label>
+        <select id="cutoff">
+          <option value="none">None (keep all)</option>
+          <option value="percent">Percent of top</option>
+          <option value="knee" selected>Knee (elbow)</option>
+        </select>
+      </div>
+      <div class="field-row" id="cutoffPctRow" hidden>
+        <label for="cutoffPct">% threshold</label>
+        <input id="cutoffPct" type="number" min="0.05" max="1.0" step="0.05" value="0.5" style="width: 110px; padding: 6px; border: 1px solid #ccc; border-radius: 4px;">
+      </div>
     </div>
   </header>
   <div id="status" class="status">Type a query and press Search.</div>
   <div id="grid" class="grid"></div>
+  <div id="pager" class="pager"></div>
 
   <script>
     const $q = document.getElementById('q');
     const $btn = document.getElementById('searchBtn');
     const $status = document.getElementById('status');
     const $grid = document.getElementById('grid');
+    const $pager = document.getElementById('pager');
     const $cheatBtn = document.getElementById('cheatBtn');
     const $cheatPanel = document.getElementById('cheatPanel');
     const $topK = document.getElementById('topK');
     const $rerank = document.getElementById('rerank');
     const $mmrLambda = document.getElementById('mmrLambda');
+    const $cutoff = document.getElementById('cutoff');
+    const $cutoffPctRow = document.getElementById('cutoffPctRow');
+    const $cutoffPct = document.getElementById('cutoffPct');
+
+    const PAGE_SIZE = 24;
+    let currentItems = [];
+    let currentBody = null;
+    let currentPage = 1;
 
     $rerank.addEventListener('change', () => {
       $mmrLambda.disabled = ($rerank.value !== 'mmr');
+    });
+
+    $cutoff.addEventListener('change', () => {
+      $cutoffPctRow.hidden = ($cutoff.value !== 'percent');
     });
 
     // Categories multi-select state
@@ -304,39 +341,129 @@
       if ($rerank.value === 'mmr') {
         u.searchParams.set('mmr_lambda', $mmrLambda.value);
       }
+      u.searchParams.set('cutoff', $cutoff.value);
+      if ($cutoff.value === 'percent') {
+        u.searchParams.set('cutoff_pct', $cutoffPct.value);
+      }
       return u.toString();
     }
 
     function renderResults(body) {
+      currentBody = body;
+      currentItems = body.items || [];
+      currentPage = 1;
+      renderPage();
+    }
+
+    function renderPage() {
       $grid.innerHTML = '';
-      if (!body.items.length) {
+      if (!currentItems.length) {
         $grid.innerHTML = '<div class="empty">No results.</div>';
-      } else {
-        body.items.forEach(it => {
-          const tile = document.createElement('div');
-          tile.className = 'tile';
-          const img = document.createElement('img');
-          img.src = it.image_url;
-          img.alt = it.title;
-          img.loading = 'lazy';
-          tile.appendChild(img);
-          const meta = document.createElement('div');
-          meta.className = 'meta';
-          meta.innerHTML = `<span class="name" title="${it.title}">${it.title}</span><span class="score">${it.score.toFixed(3)}</span>`;
-          tile.appendChild(meta);
-          $grid.appendChild(tile);
-        });
+        $pager.innerHTML = '';
+        updateStatus(0);
+        return;
       }
+      const totalPages = Math.max(1, Math.ceil(currentItems.length / PAGE_SIZE));
+      if (currentPage > totalPages) currentPage = totalPages;
+      if (currentPage < 1) currentPage = 1;
+
+      const start = (currentPage - 1) * PAGE_SIZE;
+      const end = Math.min(start + PAGE_SIZE, currentItems.length);
+
+      for (let i = start; i < end; i++) {
+        const it = currentItems[i];
+        const tile = document.createElement('div');
+        tile.className = 'tile';
+        const img = document.createElement('img');
+        img.src = it.image_url;
+        img.alt = it.title;
+        img.loading = 'lazy';
+        tile.appendChild(img);
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.innerHTML = `<span class="name" title="${it.title}">${it.title}</span><span class="score">${it.score.toFixed(3)}</span>`;
+        tile.appendChild(meta);
+        $grid.appendChild(tile);
+      }
+
+      renderPager(totalPages);
+      updateStatus(totalPages);
+    }
+
+    function pageNumbers(current, total) {
+      if (total <= 7) return Array.from({length: total}, (_, i) => i + 1);
+      const anchors = new Set([1, total, current, current - 1, current + 1]);
+      const sorted = [...anchors].filter(p => p >= 1 && p <= total).sort((a, b) => a - b);
+      const out = [];
+      for (let i = 0; i < sorted.length; i++) {
+        if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('…');
+        out.push(sorted[i]);
+      }
+      return out;
+    }
+
+    function gotoPage(p) {
+      currentPage = p;
+      renderPage();
+      window.scrollTo({top: 0, behavior: 'smooth'});
+    }
+
+    function renderPager(totalPages) {
+      $pager.innerHTML = '';
+      if (totalPages <= 1) return;
+
+      const prev = document.createElement('button');
+      prev.textContent = '‹ Prev';
+      prev.disabled = currentPage === 1;
+      prev.onclick = () => gotoPage(currentPage - 1);
+      $pager.appendChild(prev);
+
+      for (const p of pageNumbers(currentPage, totalPages)) {
+        if (p === '…') {
+          const span = document.createElement('span');
+          span.className = 'ellipsis';
+          span.textContent = '…';
+          $pager.appendChild(span);
+        } else {
+          const btn = document.createElement('button');
+          btn.textContent = String(p);
+          if (p === currentPage) btn.classList.add('current');
+          btn.onclick = () => gotoPage(p);
+          $pager.appendChild(btn);
+        }
+      }
+
+      const next = document.createElement('button');
+      next.textContent = 'Next ›';
+      next.disabled = currentPage === totalPages;
+      next.onclick = () => gotoPage(currentPage + 1);
+      $pager.appendChild(next);
+    }
+
+    function updateStatus(totalPages) {
+      if (!currentBody) return;
+      const body = currentBody;
       const elbow = body.elbow_score == null ? '—' : body.elbow_score.toFixed(3);
       const rerankLabel = $rerank.value === 'mmr'
         ? `mmr(λ=${$mmrLambda.value})`
         : $rerank.value;
-      $status.textContent = `${body.items.length} shown · cut@${body.cut_at}/${body.total} · elbow=${elbow} · top=${$topK.value} · rerank=${rerankLabel}`;
+      const cutoffLabel = $cutoff.value === 'percent'
+        ? `percent(${$cutoffPct.value})`
+        : $cutoff.value;
+      const pagePart = totalPages > 0
+        ? `page ${currentPage}/${totalPages} · ${currentItems.length} items`
+        : '0 items';
+      $status.textContent = `${pagePart} · cut@${body.cut_at}/${body.total} · elbow=${elbow} · top=${$topK.value} · rerank=${rerankLabel} · cutoff=${cutoffLabel}`;
     }
 
     async function runSearch() {
       const q = $q.value.trim();
-      if (!q) { $status.textContent = 'Enter a query.'; $grid.innerHTML = ''; return; }
+      if (!q) {
+        $status.textContent = 'Enter a query.';
+        $grid.innerHTML = '';
+        $pager.innerHTML = '';
+        return;
+      }
       $btn.disabled = true;
       $status.textContent = 'Searching…';
       try {
@@ -345,6 +472,7 @@
           const detail = (await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`;
           $status.textContent = `Error: ${detail}`;
           $grid.innerHTML = '';
+          $pager.innerHTML = '';
         } else {
           renderResults(await r.json());
         }
