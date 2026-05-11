@@ -85,6 +85,32 @@ services:
       retries: 5
     networks: [tib-net]
 
+  qwen-vl:
+    build:
+      context: ./qwen-vl
+      dockerfile: Dockerfile.gpu
+    container_name: tib-qwen-vl
+    env_file:
+      - ./qwen-vl/.env.example
+    environment:
+      PYTORCH_NVML_BASED_CUDA_CHECK: "1"
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=5)"]
+      interval: 30s
+      start_period: 180s
+      timeout: 10s
+      retries: 5
+    networks: [tib-net]
+
   ui:
     build:
       context: ./ui
@@ -95,6 +121,7 @@ services:
       MILVUS_PORT: "19530"
       MILVUS_COLLECTION: ${MILVUS_COLLECTION:-cliparts}
       FGCLIP_URL: http://fg-clip-2:8000
+      QWEN_URL: http://qwen-vl:8000
       DJANGO_DEBUG: "False"
       DJANGO_ALLOWED_HOSTS: "*"
       FLORENCE_METADATA_PATH: /app/florence_metadata.jsonl

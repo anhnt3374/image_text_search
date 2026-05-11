@@ -15,6 +15,7 @@ from .embed_client import EmbedError, embed_text
 from .florence_metadata import load_florence_metadata
 from .florence_rerank import florence_rerank
 from .kneedle import cut as kneedle_cut
+from .qwen_client import QwenError, score_images as qwen_score_images
 from .rerank import RERANK_METHODS, cluster_rerank, mmr_rerank
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,7 @@ MAX_QUERY_LEN = 256
 TOP_K_HARD_MAX = 2000
 RERANK_DEFAULT = "none"
 CUTOFF_METHODS = ("none", "percent", "knee")
+FIRST_PAGE_RERANK_METHODS = ("none", "qwen_fp8")
 
 
 def _parse_top(raw: str | None, default: int) -> int:
@@ -58,6 +60,22 @@ def _parse_cutoff(raw: str | None, default: str) -> str:
     if not raw:
         return default
     return raw if raw in CUTOFF_METHODS else default
+
+
+def _parse_first_page_rerank(raw: str | None, default: str) -> str:
+    if not raw:
+        return default
+    return raw if raw in FIRST_PAGE_RERANK_METHODS else default
+
+
+def _parse_first_page_top(raw: str | None, choices: tuple[int, ...]) -> int:
+    if not raw:
+        return choices[0]
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        return choices[0]
+    return v if v in choices else choices[0]
 
 
 def _parse_pct(raw: str | None, default: float) -> float:
@@ -134,6 +152,14 @@ def search_api(request):
     mmr_lambda = _parse_lambda(request.GET.get("mmr_lambda"), settings.MMR_LAMBDA_DEFAULT)
     cutoff = _parse_cutoff(request.GET.get("cutoff"), settings.CUTOFF_DEFAULT)
     cutoff_pct = _parse_pct(request.GET.get("cutoff_pct"), settings.CUTOFF_PCT_DEFAULT)
+    first_page_rerank = _parse_first_page_rerank(
+        request.GET.get("first_page_rerank"),
+        settings.FIRST_PAGE_RERANK_DEFAULT,
+    )
+    first_page_top = _parse_first_page_top(
+        request.GET.get("first_page_top"),
+        settings.FIRST_PAGE_RERANK_TOP_CHOICES,
+    )
 
     try:
         vec = embed_text(q)
@@ -212,6 +238,21 @@ def search_api(request):
     final_scores = [it["score"] for it in items]
     items, cut_at, elbow_score = _apply_cutoff(items, final_scores, cutoff, cutoff_pct)
 
+    first_page_applied = False
+    if first_page_rerank == "qwen_fp8" and items:
+        head = items[:first_page_top]
+        tail = items[first_page_top:]
+        try:
+            scores = qwen_score_images(q, [it["image_url"] for it in head])
+        except QwenError as exc:
+            logger.warning("first_page_rerank_failed | falling back to none | exc=%s", exc)
+        else:
+            for it, s in zip(head, scores):
+                it["score"] = float(s)
+            head.sort(key=lambda it: it["score"], reverse=True)
+            items = head + tail
+            first_page_applied = True
+
     return JsonResponse({
         "items": items,
         "total": total,
@@ -220,4 +261,6 @@ def search_api(request):
         "rerank": rerank,
         "cutoff": cutoff,
         "cutoff_pct": cutoff_pct,
+        "first_page_rerank": first_page_rerank if first_page_applied else "none",
+        "first_page_top": first_page_top if first_page_applied else 0,
     })

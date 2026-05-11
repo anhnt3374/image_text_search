@@ -508,6 +508,63 @@ class SearchApiRerankTests(TestCase):
         body = resp.json()
         self.assertEqual(body["rerank"], "none")
 
+    @patch("search.views.qwen_score_images")
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_first_page_rerank_qwen_reorders_top_n(self, mock_mc, _embed, mock_qwen):
+        # 10 items, qwen scores reverse the top-5 ordering.
+        scores = [0.9 - 0.01 * i for i in range(10)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        # 10 qwen scores: ids 0-4 high (0.1..0.5), ids 5-9 low (0.05..0.01).
+        # Sort desc → [4, 3, 2, 1, 0, 5, 6, 7, 8, 9].
+        mock_qwen.return_value = [0.1, 0.2, 0.3, 0.4, 0.5, 0.05, 0.04, 0.03, 0.02, 0.01]
+        resp = Client().get("/api/search/", {
+            "q": "x",
+            "cutoff": "none",
+            "first_page_rerank": "qwen_fp8",
+            "first_page_top": "50",
+        })
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["first_page_rerank"], "qwen_fp8")
+        self.assertEqual(body["first_page_top"], 50)
+        ids = [it["id"] for it in body["items"]]
+        self.assertEqual(ids, [4, 3, 2, 1, 0, 5, 6, 7, 8, 9])
+        # Single call to qwen with all 10 URLs (cutoff=none kept all, top=50 caps at 10).
+        mock_qwen.assert_called_once()
+        _q, urls = mock_qwen.call_args.args
+        self.assertEqual(len(urls), 10)
+
+    @patch("search.views.qwen_score_images")
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_first_page_rerank_falls_back_when_qwen_errors(self, mock_mc, _embed, mock_qwen):
+        from search.qwen_client import QwenError
+        scores = [0.9 - 0.01 * i for i in range(10)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        mock_qwen.side_effect = QwenError("connection refused")
+        resp = Client().get("/api/search/", {
+            "q": "x",
+            "cutoff": "none",
+            "first_page_rerank": "qwen_fp8",
+        })
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        # Fallback: response reports "none" so UI doesn't claim it ran.
+        self.assertEqual(body["first_page_rerank"], "none")
+        # Order is the original (CLIP) order.
+        self.assertEqual([it["id"] for it in body["items"][:3]], [0, 1, 2])
+
+    @patch("search.views.embed_text", return_value=[0.0] * 768)
+    @patch("search.views.milvus_client")
+    def test_first_page_rerank_default_is_none(self, mock_mc, _embed):
+        scores = [0.9 - 0.01 * i for i in range(10)]
+        mock_mc.get_collection.return_value.search.return_value = self._fake_hits(scores)
+        resp = Client().get("/api/search/", {"q": "x", "cutoff": "none"})
+        body = resp.json()
+        self.assertEqual(body["first_page_rerank"], "none")
+        self.assertEqual(body["first_page_top"], 0)
+
     @patch("search.views.embed_text", return_value=[0.0] * 768)
     @patch("search.views.milvus_client")
     def test_search_api_rerank_falls_back_when_embedding_missing(self, mock_mc, _embed):

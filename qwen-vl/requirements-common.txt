@@ -1,0 +1,9 @@
+transformers>=4.57,<5
+accelerate>=1.8
+compressed-tensors
+fastapi==0.136.1
+uvicorn[standard]==0.46.0
+pillow==12.2.0
+numpy
+httpx>=0.28
+pydantic>=2

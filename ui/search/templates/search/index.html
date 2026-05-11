@@ -158,6 +158,20 @@
         <label for="cutoffPct">% threshold</label>
         <input id="cutoffPct" type="number" min="0.05" max="1.0" step="0.05" value="0.5" style="width: 110px; padding: 6px; border: 1px solid #ccc; border-radius: 4px;">
       </div>
+      <div class="field-row">
+        <label for="firstPageRerank">First page rerank</label>
+        <select id="firstPageRerank">
+          <option value="none" selected>None</option>
+          <option value="qwen_fp8">Qwen3-VL-2B-Instruct FP8</option>
+        </select>
+      </div>
+      <div class="field-row" id="firstPageTopRow" hidden>
+        <label for="firstPageTop">Top</label>
+        <select id="firstPageTop">
+          <option value="50" selected>50</option>
+          <option value="100">100</option>
+        </select>
+      </div>
     </div>
   </header>
   <div id="status" class="status">Type a query and press Search.</div>
@@ -178,6 +192,9 @@
     const $cutoff = document.getElementById('cutoff');
     const $cutoffPctRow = document.getElementById('cutoffPctRow');
     const $cutoffPct = document.getElementById('cutoffPct');
+    const $firstPageRerank = document.getElementById('firstPageRerank');
+    const $firstPageTopRow = document.getElementById('firstPageTopRow');
+    const $firstPageTop = document.getElementById('firstPageTop');
 
     const PAGE_SIZE = 24;
     let currentItems = [];
@@ -190,6 +207,10 @@
 
     $cutoff.addEventListener('change', () => {
       $cutoffPctRow.hidden = ($cutoff.value !== 'percent');
+    });
+
+    $firstPageRerank.addEventListener('change', () => {
+      $firstPageTopRow.hidden = ($firstPageRerank.value === 'none');
     });
 
     // Categories multi-select state
@@ -345,6 +366,10 @@
       if ($cutoff.value === 'percent') {
         u.searchParams.set('cutoff_pct', $cutoffPct.value);
       }
+      u.searchParams.set('first_page_rerank', $firstPageRerank.value);
+      if ($firstPageRerank.value !== 'none') {
+        u.searchParams.set('first_page_top', $firstPageTop.value);
+      }
       return u.toString();
     }
 
@@ -450,10 +475,13 @@
       const cutoffLabel = $cutoff.value === 'percent'
         ? `percent(${$cutoffPct.value})`
         : $cutoff.value;
+      const fpLabel = body.first_page_rerank && body.first_page_rerank !== 'none'
+        ? ` · 1st-page=${body.first_page_rerank}(top ${body.first_page_top})`
+        : '';
       const pagePart = totalPages > 0
         ? `page ${currentPage}/${totalPages} · ${currentItems.length} items`
         : '0 items';
-      $status.textContent = `${pagePart} · cut@${body.cut_at}/${body.total} · elbow=${elbow} · top=${$topK.value} · rerank=${rerankLabel} · cutoff=${cutoffLabel}`;
+      $status.textContent = `${pagePart} · cut@${body.cut_at}/${body.total} · elbow=${elbow} · top=${$topK.value} · rerank=${rerankLabel} · cutoff=${cutoffLabel}${fpLabel}`;
     }
 
     async function runSearch() {
