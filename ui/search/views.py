@@ -126,7 +126,9 @@ def _apply_cutoff(
 
 
 def search(request):
-    return render(request, "search/index.html")
+    return render(request, "search/index.html", {
+        "enable_final_rerank": settings.ENABLE_FINAL_RERANK,
+    })
 
 
 @require_GET
@@ -160,6 +162,8 @@ def search_api(request):
         request.GET.get("first_page_top"),
         settings.FIRST_PAGE_RERANK_TOP_CHOICES,
     )
+    if not settings.ENABLE_FINAL_RERANK:
+        first_page_rerank = "none"
 
     try:
         vec = embed_text(q)

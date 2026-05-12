@@ -125,6 +125,7 @@ services:
       DJANGO_DEBUG: "False"
       DJANGO_ALLOWED_HOSTS: "*"
       FLORENCE_METADATA_PATH: /app/florence_metadata.jsonl
+      ENABLE_FINAL_RERANK: ${ENABLE_FINAL_RERANK:-false}
     volumes:
       - ./florence_metadata.jsonl:/app/florence_metadata.jsonl:ro
     depends_on:

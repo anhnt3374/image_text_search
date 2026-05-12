@@ -137,6 +137,7 @@ FLORENCE_METADATA_PATH   = _os.getenv(
 QWEN_URL                 = _os.getenv("QWEN_URL", "http://localhost:8002")
 FIRST_PAGE_RERANK_DEFAULT = _os.getenv("FIRST_PAGE_RERANK_DEFAULT", "none")
 FIRST_PAGE_RERANK_TOP_CHOICES = (50, 100)
+ENABLE_FINAL_RERANK = _os.getenv("ENABLE_FINAL_RERANK", "false").lower() in ("1", "true", "yes")
 
 # Override DEBUG/ALLOWED_HOSTS from env when running in container
 if _os.getenv("DJANGO_DEBUG", "").lower() in ("0", "false", "no"):
